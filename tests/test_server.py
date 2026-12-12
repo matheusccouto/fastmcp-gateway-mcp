@@ -16,6 +16,7 @@ from server import check_read_path
     ],
 )
 def test_read_paths_allowed(path: str) -> None:
+    """Read paths under /me and /organizations pass through unchanged."""
     assert check_read_path(path) == path
 
 
@@ -33,5 +34,6 @@ def test_read_paths_allowed(path: str) -> None:
     ],
 )
 def test_sensitive_paths_blocked(path: str) -> None:
-    with pytest.raises(ValueError, match="not exposed|Only|stay inside"):
+    """Secret, api-key and escaping paths are refused."""
+    with pytest.raises(ValueError, match=r"not exposed|Only|stay inside"):
         check_read_path(path)

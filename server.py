@@ -39,6 +39,15 @@ if TYPE_CHECKING:
 API = "https://horizon.prefect.io/api/v0"
 TIMEOUT = 30
 
+NO_DELEGATED_HEADER = (
+    "No delegated Authorization header. Link a per-user API key "
+    "auth source (Authorization: Bearer {token}) to this server, "
+    "and store your own fmcp_ key in it."
+)
+ONLY_READ_PATHS = "Only /me and /organizations... read paths are allowed."
+SECRETS_HIDDEN = "Secret and API-key endpoints are intentionally not exposed."
+OUTSIDE_API = "Path must stay inside the Gateway API."
+
 mcp = FastMCP("fastmcp-gateway")
 
 
@@ -47,23 +56,19 @@ def authorization() -> str:
     headers = get_http_headers(include_all=True)
     auth = headers.get("authorization", "")
     if not auth.lower().startswith("bearer "):
-        raise ValueError(
-            "No delegated Authorization header. Link a per-user API key "
-            "auth source (Authorization: Bearer {token}) to this server, "
-            "and store your own fmcp_ key in it."
-        )
+        raise ValueError(NO_DELEGATED_HEADER)
     return auth
 
 
 def check_read_path(path: str) -> str:
     """Allow only read paths under /me and /organizations, never secrets."""
     if not (path == "/me" or path.startswith(("/me/", "/organizations"))):
-        raise ValueError("Only /me and /organizations... read paths are allowed.")
+        raise ValueError(ONLY_READ_PATHS)
     lowered = path.lower()
     if "secret" in lowered or "reveal" in lowered or "api-key" in lowered:
-        raise ValueError("Secret and API-key endpoints are intentionally not exposed.")
+        raise ValueError(SECRETS_HIDDEN)
     if ".." in path or "://" in path:
-        raise ValueError("Path must stay inside the Gateway API.")
+        raise ValueError(OUTSIDE_API)
     return path
 
 
