@@ -1,1 +1,53 @@
 # fastmcp-gateway-mcp
+
+FastMCP Gateway management as an MCP server, wrapping the
+[Gateway REST API](https://horizon.prefect.io/api/v0/docs). There is no
+official management MCP, so this is one, meant to run as a hosted server on
+the Gateway itself: managing the Gateway from inside the Gateway.
+
+## Surface
+
+Read-only, on purpose: `auth_probe`, `whoami`, `list_organizations`,
+`list_projects`, `list_deployments`, `deployment_logs`, `list_versions`, and
+`gateway_get` for any other read path under `/me` and `/organizations`.
+Secret and API-key endpoints are blocked. Write tools should land one at a
+time, reversible ones first (rollback, redeploy, env var).
+
+## Authenticate
+
+No shared secret lives in the deployment. Two layers, both from the Gateway:
+
+1. Keep **FastMCP Gateway Authentication** enabled on this server, so MCP
+   clients sign in with Gateway OAuth and only organization members with
+   server access can call tools.
+2. Link a delegated auth source, **Access → Authentication → Delegated
+   authentication → Link auth source → per-user API key**, with one header:
+   `Authorization: Bearer {token}`. Each user stores their own `fmcp_` API
+   key there; it stays encrypted in the Gateway credential store.
+
+On every call the Gateway removes the inbound Gateway Authorization header
+and injects the caller's own key before this code runs. Tools read that
+header and call the REST API as the caller, never as a shared owner.
+Sharing this server does not lend anyone your access.
+
+The `fmcp_` key carries no scope of its own: it inherits its owner's
+organization role. The brake is therefore the tool surface, not the key,
+which is why this server starts read-only.
+
+## Run
+
+```bash
+uv sync
+uv run fastmcp run fastmcp.json --transport http
+```
+
+Locally there is no delegated header, so tools answer with the setup error
+above. `auth_probe` is the smoke test once deployed: it confirms the header
+arrived (presence, `fmcp_` prefix, length) without ever returning it.
+
+## Deploy
+
+Deploy as a hosted server on
+[FastMCP Gateway](https://docs.horizon.prefect.io/), then do the two auth
+steps above. `server.py` also exports `app`, an ASGI app answering at
+`/mcp` with a 401 challenge, for hosts without their own OAuth layer.

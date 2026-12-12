@@ -1,0 +1,13 @@
+{
+    "$schema": "https://gofastmcp.com/public/schemas/fastmcp.json/v1.json",
+    "environment": {
+        "project": ".",
+        "python": ">=3.14",
+        "type": "uv"
+    },
+    "source": {
+        "entrypoint": "mcp",
+        "path": "server.py",
+        "type": "filesystem"
+    }
+}
