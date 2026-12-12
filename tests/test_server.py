@@ -18,6 +18,7 @@ from server import check_path
     ],
 )
 def test_api_paths_allowed(path: str) -> None:
+    """Paths under /me and /organizations pass through unchanged."""
     assert check_path(path) == path
 
 
@@ -31,5 +32,6 @@ def test_api_paths_allowed(path: str) -> None:
     ],
 )
 def test_outside_paths_blocked(path: str) -> None:
-    with pytest.raises(ValueError, match="Only|stay inside"):
+    """Paths outside the API are refused."""
+    with pytest.raises(ValueError, match=r"Only|stay inside"):
         check_path(path)

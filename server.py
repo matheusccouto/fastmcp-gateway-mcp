@@ -40,6 +40,19 @@ if TYPE_CHECKING:
 API = "https://horizon.prefect.io/api/v0"
 TIMEOUT = 30
 
+NO_DELEGATED_HEADER = (
+    "No delegated Authorization header. Link a per-user API key "
+    "auth source (Authorization: Bearer {token}) to this server, "
+    "and store your own fmcp_ key in it."
+)
+ONLY_PATHS = "Only /me and /organizations... paths are allowed."
+OUTSIDE_API = "Path must stay inside the Gateway API."
+UNSUPPORTED_METHOD = "Unsupported method: {method}"
+SLUG_MISMATCH = (
+    "confirm_slug {confirm!r} does not match project slug {slug!r}. "
+    "Nothing was deleted."
+)
+
 mcp = FastMCP("fastmcp-gateway")
 
 
@@ -48,20 +61,16 @@ def authorization() -> str:
     headers = get_http_headers(include_all=True)
     auth = headers.get("authorization", "")
     if not auth.lower().startswith("bearer "):
-        raise ValueError(
-            "No delegated Authorization header. Link a per-user API key "
-            "auth source (Authorization: Bearer {token}) to this server, "
-            "and store your own fmcp_ key in it."
-        )
+        raise ValueError(NO_DELEGATED_HEADER)
     return auth
 
 
 def check_path(path: str) -> str:
     """Allow any path under /me and /organizations, nothing outside the API."""
     if not (path == "/me" or path.startswith(("/me/", "/organizations"))):
-        raise ValueError("Only /me and /organizations... paths are allowed.")
+        raise ValueError(ONLY_PATHS)
     if ".." in path or "://" in path:
-        raise ValueError("Path must stay inside the Gateway API.")
+        raise ValueError(OUTSIDE_API)
     return path
 
 
@@ -82,10 +91,10 @@ async def request(
             headers={"Authorization": authorization(), "Accept": "application/json"},
         )
     try:
-        body = response.json()
+        payload: Any = response.json()
     except ValueError:
-        body = response.text[:2000]
-    return {"status": response.status_code, "body": body}
+        payload = response.text[:2000]
+    return {"status": response.status_code, "body": payload}
 
 
 async def get(path: str) -> dict[str, Any]:
@@ -157,9 +166,7 @@ async def gateway_get(path: str) -> dict[str, Any]:
       /me/organizations
       /organizations/{organizationId}/projects
       /organizations/{organizationId}/projects/{projectId}/targets
-
     """
-
     return await get(path)
 
 
@@ -176,7 +183,7 @@ async def gateway_request(
     """
     method = method.upper()
     if method not in {"GET", "POST", "PUT", "PATCH", "DELETE"}:
-        raise ValueError(f"Unsupported method: {method}")
+        raise ValueError(UNSUPPORTED_METHOD.format(method=method))
     return await request(method, path, body)
 
 
@@ -194,10 +201,7 @@ async def delete_project(
     current = await get(f"/organizations/{organization_id}/projects/{project_id}")
     slug = (current.get("body") or {}).get("slug")
     if slug != confirm_slug:
-        raise ValueError(
-            f"confirm_slug {confirm_slug!r} does not match project slug {slug!r}. "
-            "Nothing was deleted."
-        )
+        raise ValueError(SLUG_MISMATCH.format(confirm=confirm_slug, slug=slug))
     return await request(
         "DELETE", f"/organizations/{organization_id}/projects/{project_id}"
     )
