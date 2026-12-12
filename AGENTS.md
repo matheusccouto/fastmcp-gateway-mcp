@@ -9,10 +9,9 @@
 
 ## Rules
 
-- Read-only until a write tool is deliberately added, one at a time,
-  reversible ones first. Never expose secret or API-key endpoints.
-- Never log, return, or store the delegated Authorization header. The
-  `fmcp_` key has no scope; the tool surface is the brake.
+- Full-power surface by owner's decision: writes and deletes included.
+  Destructive named tools keep confirmation parameters.
+- Never log, return, or store the delegated Authorization header.
 
 ## References
 

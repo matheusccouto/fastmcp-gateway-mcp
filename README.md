@@ -7,11 +7,14 @@ the Gateway itself: managing the Gateway from inside the Gateway.
 
 ## Surface
 
-Read-only, on purpose: `auth_probe`, `whoami`, `list_organizations`,
-`list_projects`, `list_deployments`, `deployment_logs`, `list_versions`, and
-`gateway_get` for any other read path under `/me` and `/organizations`.
-Secret and API-key endpoints are blocked. Write tools should land one at a
-time, reversible ones first (rollback, redeploy, env var).
+Full power, at the owner's request: read tools (`auth_probe`, `whoami`,
+`list_organizations`, `list_projects`, `list_deployments`,
+`deployment_logs`, `list_versions`, `gateway_get`), write tools
+(`create_project`, `create_deployment`, `rollback_deployment`,
+`set_secret`), destructive tools (`delete_project` with slug confirmation,
+`delete_secret`), and `gateway_request` for any other endpoint under `/me`
+and `/organizations`, secrets included. Callers should get the owner's
+approval before destructive calls; every call lands in the Gateway logs.
 
 ## Authenticate
 
@@ -31,8 +34,8 @@ header and call the REST API as the caller, never as a shared owner.
 Sharing this server does not lend anyone your access.
 
 The `fmcp_` key carries no scope of its own: it inherits its owner's
-organization role. The brake is therefore the tool surface, not the key,
-which is why this server starts read-only.
+organization role, and these tools expose that power in full. Only share
+this server with people and agents you would hand the key itself.
 
 ## Run
 

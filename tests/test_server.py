@@ -1,8 +1,8 @@
-"""The read-path guard is the security boundary; test it without network."""
+"""The path guard keeps calls inside the API; test it without network."""
 
 import pytest
 
-from server import check_read_path
+from server import check_path
 
 
 @pytest.mark.parametrize(
@@ -13,27 +13,23 @@ from server import check_read_path
         "/organizations/abc/projects",
         "/organizations/abc/projects/def/deployments",
         "/organizations/abc/projects/def/deployments/ghi/logs",
+        "/organizations/abc/projects/def/environments/prod/secrets",
+        "/me/api-key",
     ],
 )
-def test_read_paths_allowed(path: str) -> None:
-    """Read paths under /me and /organizations pass through unchanged."""
-    assert check_read_path(path) == path
+def test_api_paths_allowed(path: str) -> None:
+    assert check_path(path) == path
 
 
 @pytest.mark.parametrize(
     "path",
     [
-        "/organizations/abc/projects/def/environments/prod/secrets",
-        "/organizations/abc/projects/def/environments/prod/secrets/KEY/reveal",
-        "/organizations/abc/service-accounts/def/api-keys",
-        "/me/api-key",
         "/oauth/device/token",
         "/organizations/../me",
         "https://example.com/organizations",
         "organizations",
     ],
 )
-def test_sensitive_paths_blocked(path: str) -> None:
-    """Secret, api-key and escaping paths are refused."""
-    with pytest.raises(ValueError, match=r"not exposed|Only|stay inside"):
-        check_read_path(path)
+def test_outside_paths_blocked(path: str) -> None:
+    with pytest.raises(ValueError, match="Only|stay inside"):
+        check_path(path)

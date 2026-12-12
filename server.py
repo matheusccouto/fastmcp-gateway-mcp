@@ -18,10 +18,11 @@ Auth, with no shared secret in the deployment:
    owner. Sharing this server does not lend anyone your access.
 
 The ``fmcp_`` key carries no scope of its own: it inherits its owner's
-organization role. The brake is therefore the tool surface, not the key.
-This first version is read-only on purpose: no writes, no deletes, and no
-secret endpoints. Write tools should land one at a time, reversible ones
-first (rollback, redeploy, env var).
+organization role, and these tools expose that power in full, writes and
+deletes included, at the owner's explicit request. The remaining brakes
+are confirmation parameters on destructive named tools and the Gateway's
+own request logs. Callers should still get the owner's approval in chat
+before destructive calls.
 """
 
 from __future__ import annotations
@@ -39,15 +40,6 @@ if TYPE_CHECKING:
 API = "https://horizon.prefect.io/api/v0"
 TIMEOUT = 30
 
-NO_DELEGATED_HEADER = (
-    "No delegated Authorization header. Link a per-user API key "
-    "auth source (Authorization: Bearer {token}) to this server, "
-    "and store your own fmcp_ key in it."
-)
-ONLY_READ_PATHS = "Only /me and /organizations... read paths are allowed."
-SECRETS_HIDDEN = "Secret and API-key endpoints are intentionally not exposed."
-OUTSIDE_API = "Path must stay inside the Gateway API."
-
 mcp = FastMCP("fastmcp-gateway")
 
 
@@ -56,35 +48,49 @@ def authorization() -> str:
     headers = get_http_headers(include_all=True)
     auth = headers.get("authorization", "")
     if not auth.lower().startswith("bearer "):
-        raise ValueError(NO_DELEGATED_HEADER)
+        raise ValueError(
+            "No delegated Authorization header. Link a per-user API key "
+            "auth source (Authorization: Bearer {token}) to this server, "
+            "and store your own fmcp_ key in it."
+        )
     return auth
 
 
-def check_read_path(path: str) -> str:
-    """Allow only read paths under /me and /organizations, never secrets."""
+def check_path(path: str) -> str:
+    """Allow any path under /me and /organizations, nothing outside the API."""
     if not (path == "/me" or path.startswith(("/me/", "/organizations"))):
-        raise ValueError(ONLY_READ_PATHS)
-    lowered = path.lower()
-    if "secret" in lowered or "reveal" in lowered or "api-key" in lowered:
-        raise ValueError(SECRETS_HIDDEN)
+        raise ValueError("Only /me and /organizations... paths are allowed.")
     if ".." in path or "://" in path:
-        raise ValueError(OUTSIDE_API)
+        raise ValueError("Path must stay inside the Gateway API.")
     return path
+
+
+# Kept for the read tools and older tests.
+check_read_path = check_path
+
+
+async def request(
+    method: str, path: str, body: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Call one Gateway REST API path as the calling user."""
+    check_path(path)
+    async with httpx2.AsyncClient(timeout=TIMEOUT) as http:
+        response = await http.request(
+            method,
+            API + path,
+            json=body,
+            headers={"Authorization": authorization(), "Accept": "application/json"},
+        )
+    try:
+        body = response.json()
+    except ValueError:
+        body = response.text[:2000]
+    return {"status": response.status_code, "body": body}
 
 
 async def get(path: str) -> dict[str, Any]:
     """GET one Gateway REST API path as the calling user."""
-    check_read_path(path)
-    async with httpx2.AsyncClient(timeout=TIMEOUT) as http:
-        response = await http.get(
-            API + path,
-            headers={"Authorization": authorization(), "Accept": "application/json"},
-        )
-    try:
-        body: Any = response.json()
-    except ValueError:
-        body = response.text[:2000]
-    return {"status": response.status_code, "body": body}
+    return await request("GET", path)
 
 
 @mcp.tool
@@ -152,9 +158,101 @@ async def gateway_get(path: str) -> dict[str, Any]:
       /organizations/{organizationId}/projects
       /organizations/{organizationId}/projects/{projectId}/targets
 
-    Secret and API-key endpoints are blocked on purpose.
     """
+
     return await get(path)
+
+
+@mcp.tool
+async def gateway_request(
+    method: str, path: str, body: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Call any Gateway REST API endpoint, as the calling user.
+
+    Full power: GET, POST, PUT, PATCH and DELETE under /me and
+    /organizations, including secrets. See
+    https://horizon.prefect.io/api/v0/docs for routes and schemas.
+    Get the owner's approval before destructive calls.
+    """
+    method = method.upper()
+    if method not in {"GET", "POST", "PUT", "PATCH", "DELETE"}:
+        raise ValueError(f"Unsupported method: {method}")
+    return await request(method, path, body)
+
+
+@mcp.tool
+async def create_project(organization_id: str, body: dict[str, Any]) -> dict[str, Any]:
+    """Create a project (MCP server) in an organization. Body per API docs."""
+    return await request("POST", f"/organizations/{organization_id}/projects", body)
+
+
+@mcp.tool
+async def delete_project(
+    organization_id: str, project_id: str, confirm_slug: str
+) -> dict[str, Any]:
+    """Delete a project permanently. confirm_slug must match its slug."""
+    current = await get(f"/organizations/{organization_id}/projects/{project_id}")
+    slug = (current.get("body") or {}).get("slug")
+    if slug != confirm_slug:
+        raise ValueError(
+            f"confirm_slug {confirm_slug!r} does not match project slug {slug!r}. "
+            "Nothing was deleted."
+        )
+    return await request(
+        "DELETE", f"/organizations/{organization_id}/projects/{project_id}"
+    )
+
+
+@mcp.tool
+async def create_deployment(
+    organization_id: str, project_id: str, body: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Create a deployment for a project. Body per API docs."""
+    return await request(
+        "POST",
+        f"/organizations/{organization_id}/projects/{project_id}/deployments",
+        body,
+    )
+
+
+@mcp.tool
+async def rollback_deployment(
+    organization_id: str, project_id: str, deployment_id: str
+) -> dict[str, Any]:
+    """Roll back to a previous deployment."""
+    return await request(
+        "POST",
+        f"/organizations/{organization_id}/projects/{project_id}"
+        f"/deployments/{deployment_id}/rollback",
+    )
+
+
+@mcp.tool
+async def set_secret(
+    organization_id: str,
+    project_id: str,
+    environment: str,
+    body: dict[str, Any],
+) -> dict[str, Any]:
+    """Create or update environment secrets for a project. Body per API docs."""
+    return await request(
+        "POST",
+        f"/organizations/{organization_id}/projects/{project_id}"
+        f"/environments/{environment}/secrets",
+        body,
+    )
+
+
+@mcp.tool
+async def delete_secret(
+    organization_id: str, project_id: str, environment: str, key_name: str
+) -> dict[str, Any]:
+    """Delete one environment secret from a project."""
+    return await request(
+        "DELETE",
+        f"/organizations/{organization_id}/projects/{project_id}"
+        f"/environments/{environment}/secrets/{key_name}",
+    )
 
 
 class RequireAuth:
